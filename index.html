@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reservations</title>
+<meta name="theme-color" content="#007bff">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-512.png">
+<style>
+  body { font-family: Arial; margin: 10px; text-align: center; overflow-x:hidden;}
+  #lotTabs{margin-bottom:10px;}
+  .lot-btn{padding:8px 16px;margin:0 5px;border:none;border-radius:6px;cursor:pointer;}
+  .lot-active{background:#007bff;color:#fff;} .lot-inactive{background:#ccc;color:#333;}
+  table{border-collapse:collapse;width:100%;font-size:12px;margin-top:10px;}
+  th,td{border:1px solid #ccc;padding:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  th{background:#f4f4f4;}
+  .btn{padding:10px;background:#007bff;color:#fff;border:none;border-radius:6px;margin:5px;}
+</style>
+</head>
+<body>
+
+<h1>Reservations</h1>
+<div id="lotTabs">
+  <button id="btnMain" class="lot-btn">Main</button>
+  <button id="btnSecond" class="lot-btn">Second</button>
+</div>
+<h2 id="lotLabel">Main</h2>
+
+<input type="file" id="csvFile" accept=".csv"><br>
+<button class="btn" onclick="loadCSV()">Load CSV</button>
+<button class="btn" onclick="exportCSV()">Export CSV</button>
+<button class="btn" onclick="clearAllData()">Clear</button>
+
+<h2>Ship Breakdown</h2>
+<div id="shipSummary"></div>
+
+<h2>Search</h2>
+<input id="searchRes" placeholder="Reservation #"><br>
+<input id="searchShip" placeholder="Ship"><br>
+<button class="btn" onclick="clearSearch()">Clear Search</button>
+
+<h2>Not Checked In (<span id="countNotIn">0</span>)</h2>
+<table id="tableNotIn"><thead>
+<tr><th>Check</th><th>Reservation #</th><th>Check-in</th><th>Checkout</th><th>Ship</th><th>Timestamp</th></tr>
+</thead><tbody></tbody></table>
+
+<h2>Checked In (<span id="countIn">0</span>)</h2>
+<table id="tableIn"><thead>
+<tr><th>Uncheck</th><th>Reservation #</th><th>Check-in</th><th>Checkout</th><th>Ship</th><th>Timestamp</th></tr>
+</thead><tbody></tbody></table>
+
+<script>
+let activeLot="main";
+let data={main:{reservations:[],notes:{}}, second:{reservations:[],notes:{}}};
+
+function getLot(){return data[activeLot];}
+function switchLot(l){activeLot=l;renderTables();updateCounts();updateShipSummary();updateLotLabel();saveState();}
+function updateLotLabel(){
+  document.getElementById("lotLabel").textContent=activeLot==="main"?"Main":"Second";
+  document.getElementById("btnMain").className=activeLot==="main"?"lot-btn lot-active":"lot-btn lot-inactive";
+  document.getElementById("btnSecond").className=activeLot==="second"?"lot-btn lot-active":"lot-btn lot-inactive";
+}
+
+function parseCSV(t){return t.split(/\r?\n/).map(r=>r.split(","));}
+function loadCSV(){
+  const f=document.getElementById("csvFile").files[0];
+  if(!f)return alert("Choose CSV");
+  const r=new FileReader();
+  r.onload=e=>{
+    const rows=parseCSV(e.target.result);
+    const lot=getLot(); lot.reservations=[]; lot.notes={};
+    for(let i=1;i<rows.length;i++){
+      const c=rows[i]; if(!c||c.length<11)continue;
+      const res=c[0], checkin=c[3], checkout=c[4], ship=c[5];
+      if(!res||!checkin)continue;
+      lot.reservations.push({res,checkin,checkout,ship,timestamp:"",checked:false});
+    }
+    if(lot.reservations.length){
+      lot.reservations.sort((a,b)=>new Date(a.checkin)-new Date(b.checkin));
+      const earliest=lot.reservations[0].checkin;
+      lot.reservations=lot.reservations.filter(x=>x.checkin===earliest);
+    }
+    renderTables();updateCounts();updateShipSummary();saveState();
+  };
+  r.readAsText(f);
+}
+
+function renderTables(){
+  const n=document.querySelector("#tableNotIn tbody");
+  const y=document.querySelector("#tableIn tbody");
+  n.innerHTML=""; y.innerHTML="";
+  getLot().reservations.forEach(item=>{
+    const tb=item.checked?"#tableIn tbody":"#tableNotIn tbody";
+    const tr=document.createElement("tr");
+    const chk=document.createElement("input"); chk.type="checkbox"; chk.checked=item.checked;
+    chk.onchange=()=>{item.checked=chk.checked; item.timestamp=chk.checked?new Date().toLocaleString():""; renderTables();updateCounts();saveState();};
+    tr.appendChild(td(chk));
+    tr.appendChild(td(item.res));
+    tr.appendChild(td(item.checkin));
+    tr.appendChild(td(item.checkout));
+    tr.appendChild(td(item.ship));
+    tr.appendChild(td(item.timestamp||""));
+    document.querySelector(tb).appendChild(tr);
+  });
+}
+function td(v){const x=document.createElement("td"); if(v instanceof HTMLElement)x.appendChild(v); else x.textContent=v; return x;}
+
+function updateCounts(){
+  const lot=getLot();
+  document.getElementById("countNotIn").textContent=lot.reservations.filter(r=>!r.checked).length;
+  document.getElementById("countIn").textContent=lot.reservations.filter(r=>r.checked).length;
+}
+function updateShipSummary(){
+  const lot=getLot(); const c={};
+  lot.reservations.forEach(r=>{if(r.ship)c[r.ship]=(c[r.ship]||0)+1;});
+  document.getElementById("shipSummary").innerHTML=Object.keys(c).sort().map(s=>`<div><b>${s}</b>: ${c[s]}</div>`).join("");
+}
+
+function search(){
+  const r=document.getElementById("searchRes").value.toUpperCase();
+  const s=document.getElementById("searchShip").value.toUpperCase();
+  document.querySelectorAll("#tableNotIn tbody tr").forEach(row=>{
+    const res=row.children[1].textContent.toUpperCase();
+    const ship=row.children[4].textContent.toUpperCase();
+    row.style.display=res.includes(r)&&ship.includes(s)?"":"none";
+  });
+}
+document.getElementById("searchRes").onkeyup=search;
+document.getElementById("searchShip").onkeyup=search;
+function clearSearch(){document.getElementById("searchRes").value="";document.getElementById("searchShip").value="";search();}
+
+function clearAllData(){const lot=getLot(); lot.reservations=[]; lot.notes={}; renderTables();updateCounts();updateShipSummary(); saveState();}
+
+function exportCSV(){
+  const lot=getLot();
+  let csv="Reservation,Check-in,Checkout,Ship,Timestamp,Checked\n";
+  lot.reservations.forEach(r=>{
+    csv+=`${r.res},${r.checkin},${r.checkout},${r.ship},${r.timestamp},${r.checked?1:0}\n`;
+  });
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+  a.download=activeLot+"_export.csv"; a.click();
+}
+
+function saveState(){
+  const state={activeLot,data};
+  localStorage.setItem("checkinState",JSON.stringify(state));
+}
+function restoreState(){
+  const s=localStorage.getItem("checkinState");
+  if(!s)return updateLotLabel();
+  try{
+    const obj=JSON.parse(s);
+    if(obj.data){ data=obj.data; activeLot=obj.activeLot||"main"; }
+  }catch(e){}
+  updateLotLabel(); renderTables(); updateCounts(); updateShipSummary();
+}
+
+window.onload=()=>{
+  document.getElementById("btnMain").onclick=()=>switchLot("main");
+  document.getElementById("btnSecond").onclick=()=>switchLot("second");
+  restoreState();
+};
+</script>
+</body>
+</html>
